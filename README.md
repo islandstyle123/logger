@@ -1,17 +1,17 @@
-# Progress Log
+# Leadership
 
-A one-page, phone-first log for daily progress across categories and subcategories.
+A private, phone-first personal leadership dashboard. Dark, minimal, built for one-handed use.
 
-- Score each entry from +3 to −3 (0 = neutral). Entries start at +1 unless a subcategory sets its own default.
-- Categories with subcategories — Vitality (Sleep, Fitness, Weight, Grooming, Other), Stewardship (Money, Home, Family), Leadership (TCB, Praise, Snap, Boundary, Veg, Untidy), Relationship (Connection, Intimacy), Work (Up to date, Building, TCB, Other) — all editable in Setup.
-- Quick entries fill in text and points in one tap (e.g. Payday update +1 on the 5th and 20th, Missed payment −2, Clean/Dishes +1, Trash +1 on Wednesdays, Arrange babysitter +2).
-- History with filters and search; tap ✎ on any entry to change its points, category, text or date, or delete it.
-- Progress shows net points, a 12-week chart, and per-category/subcategory totals.
+- **Weekly commitments** (Sunday–Saturday, Hawaii time): once-a-week checks, times per week, timed sessions, daily habits, daily limits and minutes per week. Each week keeps its own copy of the commitments, so editing them later never rewrites past weeks.
+- **Starting commitments:** strength training 2×/week · walk or row 3 sessions of 20+ min · daily nutrition tracking and weigh-ins · recreational phone ≤ 30 min/day · creative writing 30 min/week.
+- **Weight:** quick daily entry, history chart with a 7-day rolling average and plan line, progress toward 160 lb by August 20, 2027.
+- **Optional areas:** household reliability, productivity & documentation, romantic initiatives, emotional regulation, sleep & recovery — add any from Setup.
+- **Weekly review:** successes, obstacles and reflections, plus a plain-text report to copy into a coaching conversation.
 
 ## Use it
 
-Turn on GitHub Pages for this repo (Settings → Pages → Deploy from branch → `main` / root), open the Pages URL on your phone, then Share → Add to Home Screen.
+Open the GitHub Pages link on your phone and add it to the home screen (Safari: Share → Add to Home Screen; Chrome: ⋮ → Add to Home screen).
 
 ## Your data
 
-Everything is stored in your browser on that device (localStorage) — nothing is sent anywhere. Use **Setup → Download backup** regularly, and **Restore** to move your log to another phone or browser. **Download CSV** exports for spreadsheets.
+Everything is stored only in the browser on your phone (localStorage). Nothing is sent to a server or shared with anyone. Use **Setup → Download backup** regularly and **Restore** to move to another phone or browser.
