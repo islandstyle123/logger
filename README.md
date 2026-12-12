@@ -9,10 +9,14 @@ A private, phone-first personal leadership dashboard. Dark, minimal, built for o
 - **Optional areas:** household reliability, productivity & documentation, romantic initiatives, emotional regulation, sleep & recovery — add any from Setup.
 - **Weekly review:** successes and obstacles, plus a plain-text report with every entry and each day's reflection, to copy into a coaching conversation.
 
+## Google Sheets dashboard (optional)
+
+`google-sheets-sync.gs` turns a Google Sheet in your own Drive into a longitudinal dashboard (Daily and Weekly tabs plus charts). Setup steps are at the top of the file; then connect it in the app under ⚙ Setup → Google Sheets sync. The sheet's address and key are stored only on your phone.
+
 ## Use it
 
 Open the GitHub Pages link on your phone and add it to the home screen (Safari: Share → Add to Home Screen; Chrome: ⋮ → Add to Home screen).
 
 ## Your data
 
-Everything is stored only in the browser on your phone (localStorage). Nothing is sent to a server or shared with anyone. Use **Setup → Download backup** regularly and **Restore** to move to another phone or browser.
+Everything is stored in the browser on your phone (localStorage), and optionally copied to your own Google Sheet. Nothing is shared with anyone else. Use **Setup → Download backup** regularly and **Restore** to move to another phone or browser.

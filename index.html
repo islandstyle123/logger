@@ -128,7 +128,7 @@ svg text{fill:var(--dim);font-size:10px}
 <script>
 (function(){
 "use strict";
-const VERSION="12.12.2026.2";
+const VERSION="12.12.2026.3";
 const DEMO=false; /* true only in the preview build: separate storage + sample data */ /* MM.DD.YYYY.N */
 const KEY=DEMO?"leadership.demo":"leadership.v1";
 const TZ="Pacific/Honolulu";   /* weeks run Sunday–Saturday on Hawaii time */
@@ -218,7 +218,7 @@ function setLg(d,id,v){
   const empty=v==null||v===false||v===""||(Array.isArray(v)&&!v.length);
   if(empty)delete day[id];else day[id]=v;
   if(!Object.keys(day).length)delete st.logs[d];
-  save();
+  markDay(d);save();
 }
 const passNum=(c,v)=>!((c.max!=null&&v>c.max)||(c.min!=null&&v<c.min));
 
@@ -270,12 +270,103 @@ const GRADES=["A","B","C","D","F"],GPTS={A:4,B:3,C:2,D:1,F:0};
 function dy(d){return st.daily[d]||{}}
 function setDy(d,k,v){const o=st.daily[d]||(st.daily[d]={});
   if(v==null||v===""||v===0||(Array.isArray(v)&&!v.length))delete o[k];else o[k]=v;
-  if(!Object.keys(o).length)delete st.daily[d];save()}
+  if(!Object.keys(o).length)delete st.daily[d];markDay(d);save()}
 function gpa(list){const g=list.filter(x=>x in GPTS);if(!g.length)return null;return g.reduce((a,x)=>a+GPTS[x],0)/g.length}
 function gpaLetter(v){return v==null?"":v>=3.5?"A":v>=2.5?"B":v>=1.5?"C":v>=0.5?"D":"F"}
 function weekDaily(ws){const ds=weekDates(ws);let jack=0,sex=[],mp=0,mm=0;
   ds.forEach(d=>{const o=dy(d);jack+=o.jack||0;sex=sex.concat(o.sex||[]);(o.mar||[]).forEach(x=>x==="+"?mp++:mm++)});
   return{jack,sex,mp,mm}}
+
+/* ---------- Google Sheets sync (optional) ----------
+   Changed days wait in st.syncQ until the sheet confirms it got them. The web-app URL and key
+   live only in this browser (and in your backup file), never in the app's code. */
+const syncOn=()=>!!(st.sync&&st.sync.ok&&st.sync.url&&st.sync.key);
+function markDay(d){if(!syncOn())return;st.syncQ=st.syncQ||{};st.syncQ[d]=(st.syncQ[d]||0)+1;scheduleSync()}
+function markWeightDay(d){for(let i=0;i<7;i++)markDay(addDays(d,i))} /* a weigh-in moves the next 7 days' average */
+function markWeek(ws){weekDates(ws).forEach(markDay)}
+function firstDate(){const all=[st.created,st.goal.startDate].concat(Object.keys(st.logs),Object.keys(st.daily),Object.keys(st.weights)).filter(Boolean).sort();return all[0]||todayHI()}
+function markAll(){if(!syncOn())return;const t=todayHI();for(let d=firstDate();d<=t;d=addDays(d,1))markDay(d)}
+let syncT=null;
+function scheduleSync(){clearTimeout(syncT);syncT=setTimeout(runSync,2500)}
+const r2=n=>Math.round(n*100)/100;
+function focusVal(c,d){const v=lg(d,c.id);
+  switch(c.type){case"check":return v?1:0;case"count":return +v||0;case"sessions":return (v||[]).reduce((a,b)=>a+b,0);
+    case"daily":return v?1:0;case"number":return v==null?"":v;case"duration":return +v||0}return ""}
+function focusHead(c){return c.type==="sessions"||c.type==="duration"?`${c.name} (min)`:c.type==="number"&&c.unit?`${c.name} (${c.unit})`:c.type==="count"&&c.unit?`${c.name} (${c.unit})`:c.name}
+function dailyRow(d){
+  const o=dy(d),sex=o.sex||[],mar=o.mar||[],mp=mar.filter(x=>x==="+").length,g=gpa(sex),a=avg7(d);
+  const row={"Date":d,"Day":fmt(d,{weekday:"short"}),"Weight":st.weights[d]!=null?st.weights[d]:"","7-day avg":a!=null?r1(a):"",
+    "Plan":d>=st.goal.startDate&&d<=st.goal.date?r1(planned(d)):"","Calories":o.cal!=null?o.cal:"","Jacking":o.jack||0,
+    "Fucking":sex.length,"Grades":sex.map(x=>x||"?").join(" "),"Grade avg":g!=null?r2(g):"","Marital +":mp,"Marital −":mar.length-mp,
+    "Marital net":mp*2-mar.length,"Reflection":o.note||""};
+  weekCommits(weekStart(d)).forEach(c=>{if(c.source)return;row[focusHead(c)]=focusVal(c,d)});
+  return row;
+}
+function weeklyRow(ws){
+  const t=todayHI(),we=addDays(ws,6),thru=we<t?we:t,sc=weekScore(ws),wd=weekDaily(ws),g=gpa(wd.sex);
+  const a=avg7(thru),ap=avg7(addDays(ws,-1));const w=st.weeks[ws],r=(w&&w.refl)||{};
+  const days=weekDates(ws).filter(d=>d<=t),cals=days.map(d=>dy(d).cal).filter(x=>x!=null);
+  const row={"Week of":ws,"Through":thru,"Focuses met":sc.met,"Focuses total":sc.n,"Completion":r2(sc.pct),
+    "7-day avg":a!=null?r1(a):"","Weight change":a!=null&&ap!=null?r1(a-ap):"","Weigh-ins":days.filter(d=>st.weights[d]!=null).length,
+    "Avg calories":cals.length?Math.round(cals.reduce((x,y)=>x+y,0)/cals.length):"","Calorie days":cals.length,
+    "Jacking":wd.jack,"Fucking":wd.sex.length,"Grade avg":g!=null?r2(g):"","Marital +":wd.mp,"Marital −":wd.mm,"Marital net":wd.mp-wd.mm,
+    "Successes":r.wins||"","Obstacles":r.obstacles||"","Coach report":report(ws)};
+  weekCommits(ws).forEach(c=>{row[c.name+" %"]=r2(evalC(c,ws).pct)});
+  return row;
+}
+function summaryRow(){
+  const t=todayHI(),s=weightStats(t),sc=weekScore(curWS()),g=st.goal;
+  return{"Updated":new Date().toLocaleString("en-US",{timeZone:TZ,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+" HST",
+    "Latest weight":s.l?`${f1(s.l.v)} lb (${fmtShort(s.l.d)})`:"—","7-day average":s.a!=null?`${f1(s.a)} lb`:"—",
+    "Goal":`${g.start} → ${g.target} lb by ${fmt(g.date,{month:"short",day:"numeric",year:"numeric"})}`,
+    "Lost so far":s.cur!=null?`${f1(Math.max(0,s.lost))} lb (${Math.round(s.pct*100)}%)`:"—","To go":s.cur!=null?`${f1(Math.max(0,s.toGo))} lb`:"—",
+    "Needed per week":s.need!=null&&s.cur!=null?`${f1(Math.max(0,s.need))} lb`:"—","4-week trend":s.trend!=null?`${sgn1(s.trend)} lb/week`:"—",
+    "Versus plan":s.pace==null?"—":Math.abs(s.pace)<0.25?"On pace":`${f1(Math.abs(s.pace))} lb ${s.pace<0?"ahead":"behind"}`,
+    "This week":`${sc.met} of ${sc.n} focuses met · ${Math.round(sc.pct*100)}%`};
+}
+async function post(body){
+  let r;try{r=await fetch(st.sync.url,{method:"POST",body:JSON.stringify(body)})}catch(e){throw new Error("Couldn't reach the sheet — will retry automatically")}
+  let j;try{j=await r.json()}catch(e){throw new Error("The sheet didn't answer — check the Web app URL")}
+  if(!j.ok)throw new Error(j.error||"The sheet refused the data");return j;
+}
+async function runSync(){
+  if(!syncOn())return;if(S.syncing){S.syncAgain=true;return}
+  const q=Object.assign({},st.syncQ||{}),t=todayHI();
+  const days=Object.keys(q).filter(d=>d<=t).sort();if(!days.length)return;
+  S.syncing=true;if(S.tab==="setup")render();
+  try{
+    for(let i=0;i<days.length;i+=120){ /* big histories go in chunks */
+      const chunk=days.slice(i,i+120),weeks=[...new Set(chunk.map(weekStart))];
+      await post({key:st.sync.key,daily:chunk.map(dailyRow),weekly:weeks.map(weeklyRow),summary:summaryRow()});
+      chunk.forEach(d=>{if(st.syncQ[d]===q[d])delete st.syncQ[d]});
+    }
+    st.sync.last=Date.now();st.sync.err="";
+  }catch(e){st.sync.err=String(e&&e.message||e)}
+  save(true);S.syncing=false;if(S.tab==="setup")render();
+  if(S.syncAgain){S.syncAgain=false;scheduleSync()}
+}
+async function connectSync(){
+  const url=($("syncUrl").value||"").trim(),key=($("syncKey").value||"").trim();
+  if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)){toast("Paste the Web app URL from Apps Script");return}
+  if(key.length<8){toast("Paste the sync key from the Setup tab");return}
+  st.sync={url,key,last:0,err:""};S.syncing=true;render();
+  try{await post({key,ping:true});st.sync.ok=true;S.syncing=false;markAll();save();toast("✓ Connected — sending your history");runSync()}
+  catch(e){st.sync.err=String(e&&e.message||e);S.syncing=false;save(true);render()}
+}
+function syncCard(){
+  const s=st.sync||{};
+  if(!syncOn())return `<div class="label">Google Sheets sync</div><div class="card"><p class="note" style="margin-top:0">Optional. Sends your entries to a Google Sheet in your own Drive, with a dashboard of your history. Set up the sheet with the script first, then paste its Web app URL and sync key here.</p>
+    <div class="field"><label>Web app URL</label><input id="syncUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(s.url||"")}"></div>
+    <div class="field"><label>Sync key</label><input id="syncKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(s.key||"")}"></div>
+    ${s.err?`<p class="note warn">⚠ ${esc(s.err)}</p>`:""}
+    <button class="btn block" data-act="sconnect" ${S.syncing?"disabled":""}>${S.syncing?"Connecting…":"Connect"}</button></div>`;
+  const pend=Object.keys(st.syncQ||{}).length;
+  const when=s.last?new Date(s.last).toLocaleString("en-US",{timeZone:TZ,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"never";
+  return `<div class="label">Google Sheets sync</div><div class="card">
+    <div class="sub" style="margin-top:0">${S.syncing?"Syncing…":s.err?`<span class="warn">⚠ ${esc(s.err)}</span>`:pend?`${pend} day${pend>1?"s":""} waiting to sync`:"✓ Up to date"} · last sync ${esc(when)}</div>
+    <div class="two" style="margin-top:12px"><button class="btn ghost" data-act="ssync" ${S.syncing?"disabled":""}>Sync now</button><button class="btn ghost" data-act="sall" ${S.syncing?"disabled":""}>Resend all history</button></div>
+    <button class="btn danger block" style="margin-top:8px" data-act="soff">Disconnect</button></div>`;
+}
 
 /* ---------- weight ---------- */
 function wDates(){return Object.keys(st.weights).sort()}
@@ -534,7 +625,8 @@ function vSetup(){
       <div class="field"><label>Target weight (lb)</label><input type="number" inputmode="decimal" data-goal="target" value="${g.target}"></div>
       <div class="field" style="margin:0"><label>Start date</label><input type="date" data-goal="startDate" value="${g.startDate}"></div>
       <div class="field" style="margin:0"><label>Target date</label><input type="date" data-goal="date" value="${g.date}"></div></div></div>`;
-  h+=`<div class="label">Your data</div><div class="card"><p class="note" style="margin-top:0">Everything is stored only in this browser on this phone. Nothing is sent anywhere or shared with anyone, so nobody else in the household can see it. Download a backup now and then; clearing browser data or changing phones would otherwise erase it.</p>
+  h+=syncCard();
+  h+=`<div class="label">Your data</div><div class="card"><p class="note" style="margin-top:0">Everything is stored in this browser on this phone${syncOn()?", and copied to your own Google Sheet":""}. Nothing is shared with anyone else in the household. Download a backup now and then; clearing browser data or changing phones would otherwise erase it.</p>
       <div class="two"><button class="btn ghost" data-act="backup">Download backup</button><button class="btn ghost" data-act="restore">Restore</button></div>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none"></div>
     <div class="ver">Leadership v${VERSION}</div>`;
@@ -624,8 +716,8 @@ document.addEventListener("click",ev=>{
     case"dadd":setLg(d,id,(+lg(d,id)||0)+(+b.dataset.m));toast(`✓ +${b.dataset.m} min`);break;
     case"dedit":numberSheet(`${c.name} — minutes on ${fmtShort(d)}`,lg(d,id)||"","min",v=>setLg(d,id,v>0?Math.round(v):null));return;
     case"wsave":{const v=parseFloat($("wIn").value);if(!(v>50&&v<700)){toast("Enter your weight in lb");$("wIn").focus();return}
-      st.weights[d]=r1(v);ensureWeek(weekStart(d));save();toast(`✓ ${f1(v)} lb saved`);break}
-    case"wedit":{const wd=b.dataset.d;numberSheet(`Weight on ${fmtShort(wd)}`,st.weights[wd],"lb",v=>{if(v>50&&v<700){st.weights[wd]=r1(v);save()}},true);S.sheet.clear=()=>{delete st.weights[wd];save()};return}
+      st.weights[d]=r1(v);ensureWeek(weekStart(d));markWeightDay(d);save();toast(`✓ ${f1(v)} lb saved`);break}
+    case"wedit":{const wd=b.dataset.d;numberSheet(`Weight on ${fmtShort(wd)}`,st.weights[wd],"lb",v=>{if(v>50&&v<700){st.weights[wd]=r1(v);markWeightDay(wd);save()}},true);S.sheet.clear=()=>{delete st.weights[wd];markWeightDay(wd);save()};return}
     case"range":S.range=b.dataset.k;break;
     case"jplus":setDy(d,"jack",(dy(d).jack||0)+1);toast("✓ Logged");break;
     case"jminus":setDy(d,"jack",Math.max(0,(dy(d).jack||0)-1));break;
@@ -638,8 +730,12 @@ document.addEventListener("click",ev=>{
     case"cedit":commitSheet(st.commits.find(x=>x.id===id),false);return;
     case"cnew":commitSheet({id:uid(),name:"",cat:"",type:"count",target:1,unit:""},true);return;
     case"optadd":{const o=OPTIONAL[+b.dataset.i];const add=o.items.map(x=>Object.assign({id:uid(),cat:o.cat},clone(x)));
-      st.commits=st.commits.concat(add);applyToCurrentAndFuture(l=>l.concat(clone(add)));save();toast(`✓ Tracking ${o.title}`);break}
+      st.commits=st.commits.concat(add);applyToCurrentAndFuture(l=>l.concat(clone(add)));markWeek(curWS());save();toast(`✓ Tracking ${o.title}`);break}
     case"backup":backup();return;
+    case"sconnect":connectSync();return;
+    case"ssync":S.syncing=false;runSync();return;
+    case"sall":markAll();save(true);runSync();toast("Sending all history…");return;
+    case"soff":st.sync=null;st.syncQ={};save();toast("Disconnected — the sheet keeps what it has");break;
     case"restore":$("restoreFile").click();return;
     default:return;
   }
@@ -650,7 +746,7 @@ document.addEventListener("change",ev=>{
   if(el.dataset.cal){const v=el.value.trim();setDy(el.dataset.cal,"cal",v===""?null:Math.max(0,Math.round(+v)));if(v!=="")toast("✓ Calories saved");render();return}
   if(el.dataset.num){const v=el.value.trim();setLg(S.day,el.dataset.num,v===""?null:+v);if(v!=="")toast("✓ Saved");render();return}
   if(el.dataset.goal){const k=el.dataset.goal;const v=k==="date"||k==="startDate"?el.value:parseFloat(el.value);
-    if((typeof v==="number"&&v>0)||(typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v))){st.goal[k]=v;save();toast("✓ Goal updated")}return}
+    if((typeof v==="number"&&v>0)||(typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v))){st.goal[k]=v;markAll();save();toast("✓ Goal updated")}return}
   if(el.id==="cType"){readCommitSheet();drawCommitSheet();return}
   if(el.id==="restoreFile")restore(el);
 });
@@ -659,7 +755,7 @@ document.addEventListener("input",ev=>{
   const el=ev.target;
   if(el.dataset.note){const d=el.dataset.note,v=el.value;clearTimeout(noteT);noteT=setTimeout(()=>setDy(d,"note",v.trim()?v:null),350);return}
   if(!el.dataset.refl)return;
-  const w=ensureWeek(S.wk);w.refl[el.dataset.refl]=el.value;
+  const w=ensureWeek(S.wk);w.refl[el.dataset.refl]=el.value;markDay(S.wk);
   clearTimeout(reflT);reflT=setTimeout(()=>{save();const r=$("report");if(r)r.textContent=report(S.wk)},350);
 });
 document.addEventListener("keydown",ev=>{
@@ -679,9 +775,9 @@ $("sheetBg").addEventListener("click",ev=>{
   if(a==="csave"){const c=readCommitSheet();if(!c.name){$("cName").focus();return}
     if(sh.isNew){st.commits.push(c);applyToCurrentAndFuture(l=>l.concat([clone(c)]))}
     else{st.commits=st.commits.map(x=>x.id===c.id?c:x);applyToCurrentAndFuture(l=>l.some(x=>x.id===c.id)?l.map(x=>x.id===c.id?clone(c):x):l.concat([clone(c)]))}
-    save();closeSheet();toast("✓ Saved — applies from this week");render();return}
+    markWeek(curWS());save();closeSheet();toast("✓ Saved — applies from this week");render();return}
   if(a==="carchive"){const id=sh.c.id;st.commits=st.commits.filter(x=>x.id!==id);applyToCurrentAndFuture(l=>l.filter(x=>x.id!==id));
-    save();closeSheet();toast("Stopped tracking — history kept");render();return}
+    markWeek(curWS());save();closeSheet();toast("Stopped tracking — history kept");render();return}
 });
 
 function flushNote(){const n=document.querySelector("[data-note]");if(n&&noteT){clearTimeout(noteT);noteT=null;setDy(n.dataset.note,"note",n.value.trim()?n.value:null)}}
@@ -709,9 +805,11 @@ function restore(input){
 }
 
 /* keep "today" correct if the app stays open past midnight */
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){ensureWeek(curWS());if(S.day>todayHI())S.day=todayHI();render()}});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){ensureWeek(curWS());if(S.day>todayHI())S.day=todayHI();render();if(syncOn())scheduleSync()}
+  else if(syncOn()&&Object.keys(st.syncQ||{}).length){clearTimeout(syncT);runSync()}}); /* send before the app goes to the background */
 
 load();
+if(syncOn()&&Object.keys(st.syncQ||{}).length)scheduleSync();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 render();
 })();
