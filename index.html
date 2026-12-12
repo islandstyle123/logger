@@ -128,8 +128,9 @@ svg text{fill:var(--dim);font-size:10px}
 <script>
 (function(){
 "use strict";
-const VERSION="12.06.2026.1"; /* MM.DD.YYYY.N */
-const KEY="leadership.v1";
+const VERSION="12.12.2026.2";
+const DEMO=false; /* true only in the preview build: separate storage + sample data */ /* MM.DD.YYYY.N */
+const KEY=DEMO?"leadership.demo":"leadership.v1";
 const TZ="Pacific/Honolulu";   /* weeks run Sunday–Saturday on Hawaii time */
 
 /* ---------- helpers ---------- */
@@ -167,9 +168,9 @@ const TYPES={
 const DEFAULTS=[
   {id:"strength",name:"Strength training",cat:"Body",type:"count",target:2,unit:"sessions"},
   {id:"cardio",name:"Walk or row",cat:"Body",type:"sessions",target:3,min:20},
-  {id:"nutrition",name:"Track nutrition",cat:"Body",type:"daily",target:7},
+  {id:"nutrition",name:"Track nutrition",cat:"Body",type:"daily",target:7,source:"calories"},
   {id:"weighin",name:"Weigh in",cat:"Body",type:"daily",target:7,source:"weight"},
-  {id:"phone",name:"Recreational phone",cat:"Discipline",type:"number",unit:"min",max:30,target:7},
+  {id:"phone",name:"Wasted time on phone",cat:"Discipline",type:"number",unit:"min",max:30,target:7},
   {id:"writing",name:"Creative writing",cat:"Craft",type:"duration",target:30}
 ];
 const OPTIONAL=[
@@ -183,11 +184,17 @@ const OPTIONAL=[
 /* ---------- state ---------- */
 let st=null;
 const S={tab:"today",day:todayHI(),wk:weekStart(todayHI()),range:"90",saveOK:true};
-function fresh(){const t=todayHI();return{v:1,created:t,commits:clone(DEFAULTS),weeks:{},logs:{},weights:{},
+function fresh(){const t=todayHI();return{v:1,created:t,commits:clone(DEFAULTS),weeks:{},logs:{},weights:{},daily:{},
   goal:{start:190,target:160,date:"2027-08-20",startDate:t}}}
 function valid(o){return o&&typeof o==="object"&&Array.isArray(o.commits)&&o.weeks&&o.logs&&o.weights&&o.goal}
 function load(){
-  try{const o=JSON.parse(localStorage.getItem(KEY)||"null");st=valid(o)?o:fresh();S.saveOK=true}catch(e){st=fresh();S.saveOK=false}
+  try{const o=JSON.parse(localStorage.getItem(KEY)||"null");st=valid(o)?o:(DEMO?demoData():fresh());S.saveOK=true}catch(e){st=fresh();S.saveOK=false}
+  if(!st.daily||typeof st.daily!=="object")st.daily={};
+  /* 12.12.2026.2: calories count as nutrition tracking; phone focus renamed */
+  const fix=c=>{if(c.id==="nutrition"&&!c.source)c.source="calories";return c};
+  st.commits.forEach(fix);for(const w in st.weeks)st.weeks[w].commits.forEach(fix);
+  const ren=c=>{if(c.id==="phone"&&c.name==="Recreational phone")c.name="Wasted time on phone";return c};
+  st.commits.forEach(ren);for(const w in st.weeks)if(w>=curWS())st.weeks[w].commits.forEach(ren);
   ensureWeek(curWS());save(true);
 }
 function save(quiet){
@@ -220,7 +227,8 @@ function evalC(c,ws){
   if(c.type==="check")ds.forEach((d,i)=>{if(L(d)){val=1;per[i]={t:"✓",ok:true}}});
   else if(c.type==="count")ds.forEach((d,i)=>{const n=+L(d)||0;if(n){val+=n;per[i]={t:n,ok:true}}});
   else if(c.type==="sessions")ds.forEach((d,i)=>{const a=L(d)||[];if(!a.length)return;const q=a.filter(m=>m>=(c.min||0)).length;val+=q;per[i]={t:a.reduce((x,y)=>x+y,0)+"′",ok:q>0}});
-  else if(c.type==="daily")ds.forEach((d,i)=>{const ok=c.source==="weight"?st.weights[d]!=null:!!L(d);if(ok){val++;per[i]={t:"✓",ok:true}}});
+  else if(c.type==="daily")ds.forEach((d,i)=>{const cal=c.source==="calories"?dy(d).cal:null;
+    const ok=c.source==="weight"?st.weights[d]!=null:(cal!=null||!!L(d));if(ok){val++;per[i]={t:cal!=null?(cal/1000).toFixed(1)+"k":"✓",ok:true}}});
   else if(c.type==="number")ds.forEach((d,i)=>{const v=L(d);if(v==null)return;const ok=passNum(c,v);if(ok)val++;per[i]={t:v,ok}});
   else if(c.type==="duration")ds.forEach((d,i)=>{const m=+L(d)||0;if(m){val+=m;per[i]={t:m+"′",ok:true}}});
   return{val,target,met:val>=target,pct:Math.min(1,val/target),per};
@@ -230,7 +238,7 @@ function statusText(c,e){
     case"check":return e.met?"Done this week":"Not yet this week";
     case"count":return `${e.val} of ${e.target}${c.unit?" "+c.unit:""}`;
     case"sessions":return `${e.val} of ${e.target} sessions ≥ ${c.min} min`;
-    case"daily":return `${e.val} of ${e.target} days${c.source==="weight"?" · from weigh-ins":""}`;
+    case"daily":return `${e.val} of ${e.target} days${c.source==="weight"?" · from weigh-ins":c.source==="calories"?" · from calories":""}`;
     case"number":return `${e.val} of ${e.target} days ${c.max!=null?"≤ "+c.max:"≥ "+c.min} ${c.unit||""}`.trim();
     case"duration":return `${e.val} of ${e.target} min`;
   }
@@ -239,6 +247,35 @@ function statusText(c,e){
 function weekScore(ws){const cs=weekCommits(ws);const es=cs.map(c=>evalC(c,ws));
   return{n:cs.length,met:es.filter(e=>e.met).length,pct:cs.length?es.reduce((a,e)=>a+e.pct,0)/cs.length:0}}
 function groupByCat(list){const g=[];list.forEach(c=>{let x=g.find(y=>y.cat===c.cat);if(!x){x={cat:c.cat||"Other",items:[]};g.push(x)}x.items.push(c)});return g}
+
+function demoData(){
+  const o=fresh(),t=todayHI(),ws=weekStart(t);o.goal.startDate=addDays(t,-35);
+  for(let i=35;i>=0;i--){if(i%4===2)continue;const d=addDays(t,-i);o.weights[d]=Math.round((190-0.11*(35-i)+Math.sin(i*1.7)*0.5)*10)/10}
+  const pw=addDays(ws,-7);[pw,ws].forEach(w=>o.weeks[w]={commits:clone(o.commits),refl:{wins:"",obstacles:"",notes:""}});
+  const L=(d,id,v)=>{(o.logs[d]=o.logs[d]||{})[id]=v};
+  weekDates(pw).forEach((d,i)=>{L(d,"nutrition",i!==3);L(d,"phone",[25,40,20,30,15,35,22][i]);if(i===1||i===4)L(d,"strength",1);if(i%2===0)L(d,"cardio",[25]);if(i===5)L(d,"writing",30)});
+  weekDates(ws).filter(d=>d<=t).forEach((d,i)=>{L(d,"nutrition",true);L(d,"phone",[20,28,45,18,25,30,10][i]);if(i===1)L(d,"strength",1);if(i===0||i===3)L(d,"cardio",[30]);if(i===2)L(d,"writing",15)});
+  const D=(d,v)=>o.daily[d]=v;
+  weekDates(pw).forEach((d,i)=>D(d,{jack:[1,0,1,0,0,1,0][i],sex:i===2?["B"]:i===5?["A"]:[],mar:i%3===0?["+","+","-"]:["+"],note:i===4?"Tired after work but kept it together at dinner.":""}));
+  weekDates(ws).filter(d=>d<=t).forEach((d,i)=>D(d,{jack:[0,1,0,0,1,0,0][i],sex:i===1?["B"]:i===4?["A","C"]:[],mar:[["+","+"],["+","-"],["+"],["-","+","+"],["+","+"],["+","-"],["+"]][i],
+    note:["Good start to the week. Walked 30 min before breakfast.","Snapped once in the evening, apologized right away.","Phone ran over 30 min — scrolling after dinner.","Strong day at work; documentation caught up.","Date night went well.","Low energy, skipped writing.","Rest day."][i]}));
+  weekDates(pw).concat(weekDates(ws).filter(d=>d<=t)).forEach((d,i)=>{if(i%7!==3){const x=o.daily[d]||(o.daily[d]={});x.cal=[2150,1980,2400,0,2050,2600,1890][i%7]}});
+  for(const d in o.daily){const x=o.daily[d];for(const k in x)if(!x[k]||(Array.isArray(x[k])&&!x[k].length))delete x[k]}
+  o.weeks[ws].refl.wins="Hit both strength sessions last week; nutrition logged every day.";o.weeks[ws].refl.obstacles="Late-night scrolling.";
+  return o;
+}
+
+/* ---------- daily trackers & reflection (every day, separate from focuses) ---------- */
+const GRADES=["A","B","C","D","F"],GPTS={A:4,B:3,C:2,D:1,F:0};
+function dy(d){return st.daily[d]||{}}
+function setDy(d,k,v){const o=st.daily[d]||(st.daily[d]={});
+  if(v==null||v===""||v===0||(Array.isArray(v)&&!v.length))delete o[k];else o[k]=v;
+  if(!Object.keys(o).length)delete st.daily[d];save()}
+function gpa(list){const g=list.filter(x=>x in GPTS);if(!g.length)return null;return g.reduce((a,x)=>a+GPTS[x],0)/g.length}
+function gpaLetter(v){return v==null?"":v>=3.5?"A":v>=2.5?"B":v>=1.5?"C":v>=0.5?"D":"F"}
+function weekDaily(ws){const ds=weekDates(ws);let jack=0,sex=[],mp=0,mm=0;
+  ds.forEach(d=>{const o=dy(d);jack+=o.jack||0;sex=sex.concat(o.sex||[]);(o.mar||[]).forEach(x=>x==="+"?mp++:mm++)});
+  return{jack,sex,mp,mm}}
 
 /* ---------- weight ---------- */
 function wDates(){return Object.keys(st.weights).sort()}
@@ -259,7 +296,7 @@ function weightStats(asOf){
 function render(){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.tab===S.tab));
   const v={today:vToday,week:vWeek,weight:vWeight,review:vReview,setup:vSetup}[S.tab]();
-  $("app").innerHTML=`<div class="top"><div class="brand">Leadership</div><button class="iconbtn" data-act="setup" aria-label="Setup">${S.tab==="setup"?"✕":"⚙"}</button></div>`+v+
+  $("app").innerHTML=(DEMO?`<div style="background:rgba(198,164,103,.12);border:1px solid rgba(198,164,103,.35);color:var(--accent);border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:6px">Demo with sample data — not your real log</div>`:"")+`<div class="top"><div class="brand">Leadership</div><button class="iconbtn" data-act="setup" aria-label="Setup">${S.tab==="setup"?"✕":"⚙"}</button></div>`+v+
     (S.saveOK?"":`<p class="note warn" style="margin-top:18px">⚠ This browser isn't letting the app save. Entries will be lost when you close it.</p>`);
 }
 
@@ -267,7 +304,7 @@ function vToday(){
   const t=todayHI(),d=S.day,ws=weekStart(d),isToday=d===t;
   const cs=weekCommits(ws);const sc=weekScore(ws);
   let h=`<div class="datebar"><button class="nav" data-act="dprev" aria-label="Previous day">‹</button>
-    <div class="mid"><h1>${isToday?"Today":esc(fmt(d,{weekday:"long"}))}</h1><div class="sub">${esc(fmt(d,{weekday:isToday?"long":undefined,month:"long",day:"numeric"}))} · ${sc.met}/${sc.n} commitments met this week</div></div>
+    <div class="mid"><h1>${isToday?"Today":esc(fmt(d,{weekday:"long"}))}</h1><div class="sub">${esc(fmt(d,{weekday:isToday?"long":undefined,month:"long",day:"numeric"}))} · ${sc.met}/${sc.n} focuses met this week</div></div>
     <button class="nav" data-act="dnext" ${isToday?"disabled":""} aria-label="Next day">›</button></div>`;
   /* weight quick entry */
   const w=st.weights[d],a=avg7(d),ws2=weightStats(t);
@@ -275,11 +312,33 @@ function vToday(){
       <input id="wIn" type="number" inputmode="decimal" step="0.1" placeholder="${latestW(d)?f1(latestW(d).v):"190.0"}" value="${w!=null?w:""}" aria-label="Weight in pounds">
       <span class="unit">lb</span><button class="btn" data-act="wsave">${w!=null?"Update":"Save"}</button></div>
       <div class="sub num" style="margin-top:8px">${a!=null?`7-day avg ${f1(a)} lb · `:""}${ws2.cur!=null?`${f1(Math.max(0,ws2.lost))} of ${f1(st.goal.start-st.goal.target)} lb lost`:"Log your first weigh-in"}</div></div>`;
-  if(!cs.length)h+=`<div class="label">Commitments</div><div class="list"><div class="empty">No commitments were set for this week.</div></div>`;
+  h+=dailyCard(d);
+  if(!cs.length)h+=`<div class="label">Focuses</div><div class="list"><div class="empty">No focuses were set for this week.</div></div>`;
   groupByCat(cs).forEach(g=>{
-    h+=`<div class="label">${esc(g.cat)}</div><div class="list">${g.items.map(c=>rowToday(c,d,ws)).join("")}</div>`;
+    h+=`<div class="label">${esc(g.cat)}</div><div class="list">${g.items.map(c=>rowToday(c,d,ws)).join("")}${g.cat==="Discipline"?jackRow(d):""}</div>`;
   });
+  h+=`<div class="label">Reflection</div><textarea data-note="${d}" placeholder="How did today go? What did you notice?">${esc(dy(d).note||"")}</textarea>
+    <div class="sub" style="margin:6px 2px 0">Saved as you type · included in the weekly coach report</div>`;
   return h;
+}
+function hasDiscipline(d){return weekCommits(weekStart(d)).some(c=>c.cat==="Discipline")}
+function jackRow(d){const o=dy(d);return `<div class="row"><div class="main"><div class="name">Jacking</div><div class="stat">Times today</div></div>
+      <div class="stepper"><button data-act="jminus" aria-label="Less">−</button><div class="v num">${o.jack||0}</div><button data-act="jplus" aria-label="More">+</button></div></div>`}
+function dailyCard(d){
+  const o=dy(d),sex=o.sex||[],mar=o.mar||[],mp=mar.filter(x=>x==="+").length,mm=mar.length-mp;
+  return `<div class="label">Daily</div><div class="list">
+    ${hasDiscipline(d)?"":jackRow(d)}
+    <div class="row" style="display:block"><div style="display:flex;align-items:center;gap:12px"><div class="main"><div class="name">Fucking</div>
+        <div class="stat">${sex.length?`${sex.length} today${gpa(sex)!=null?" · avg "+gpaLetter(gpa(sex)):""}`:"Tap + to log, then grade A–F"}</div></div>
+      <span class="num" style="min-width:28px;text-align:center;font-weight:600">${sex.length}</span>
+      <div class="stepper"><button data-act="splus" aria-label="Log one">+</button></div></div>
+      ${sex.length?`<div class="chips">${sex.map((g,i)=>`<button class="chip ${g?"sess":"ghost"}" data-act="sgrade" data-i="${i}">#${i+1} · ${g||"Grade"}</button>`).join("")}</div>`:""}</div>
+    <div class="row" style="display:block"><div style="display:flex;align-items:center;gap:12px"><div class="main"><div class="name">Marital interactions</div>
+        <div class="stat num">${mar.length?`<span style="color:var(--good)">+${mp}</span> · <span style="color:var(--bad)">−${mm}</span> · net ${mp-mm>0?"+":""}${mp-mm}`:"Log each one as it happens"}</div></div>
+      <button class="toggle" style="color:var(--bad);border-color:rgba(196,112,95,.45)" data-act="mminus" aria-label="Negative interaction">−</button>
+      <button class="toggle on" data-act="mplus" aria-label="Positive interaction">+</button></div>
+      ${mar.length?`<div class="chips">${mar.map(x=>`<span class="chip" style="min-height:0;padding:3px 9px;color:${x==="+"?"var(--good)":"var(--bad)"}">${x==="+"?"+":"−"}</span>`).join("")}<button class="chip ghost" data-act="mundo">Undo last</button></div>`:""}</div>
+  </div>`;
 }
 function rowToday(c,d,ws){
   const e=evalC(c,ws),v=lg(d,c.id),id=esc(c.id);
@@ -289,6 +348,8 @@ function rowToday(c,d,ws){
     case"check":ctl=`<button class="toggle ${e.met?"on":""}" data-act="check" data-id="${id}" aria-label="Done">✓</button>`;break;
     case"daily":
       if(c.source==="weight"){const ok=st.weights[d]!=null;ctl=`<div class="auto ${ok?"":"no"}"><b>${ok?"✓":"–"}</b>auto</div>`}
+      else if(c.source==="calories"){const cal=dy(d).cal;
+        ctl=`<input class="numin num" type="number" inputmode="numeric" data-cal="${d}" value="${cal!=null?cal:""}" placeholder="Total" aria-label="Total calories today" style="width:96px"><span class="unit" style="width:32px">kcal</span>`}
       else ctl=`<button class="toggle ${v?"on":""}" data-act="daily" data-id="${id}" aria-label="Done today">✓</button>`;break;
     case"count":ctl=`<div class="stepper"><button data-act="cminus" data-id="${id}" aria-label="Less">−</button><div class="v num">${+v||0}</div><button data-act="cplus" data-id="${id}" aria-label="More">+</button></div>`;break;
     case"number":{const ok=v!=null&&passNum(c,v);
@@ -310,9 +371,9 @@ function weekNav(){const c=curWS();return `<div class="datebar"><button class="n
 function vWeek(){
   const ws=S.wk,cs=weekCommits(ws),sc=weekScore(ws),t=todayHI();
   let h=weekNav();
-  h+=`<div class="kpis" style="margin-top:14px"><div class="kpi"><b class="num">${sc.met}/${sc.n}</b><small>Commitments met</small></div>
+  h+=`<div class="kpis" style="margin-top:14px"><div class="kpi"><b class="num">${sc.met}/${sc.n}</b><small>Focuses met</small></div>
     <div class="kpi"><b class="num">${Math.round(sc.pct*100)}%</b><small>Overall completion</small></div></div>`;
-  if(!cs.length)return h+`<div class="label">Commitments</div><div class="list"><div class="empty">Nothing was tracked this week.</div></div>`;
+  if(!cs.length)return h+`<div class="label">Focuses</div><div class="list"><div class="empty">Nothing was tracked this week.</div></div>`;
   groupByCat(cs).forEach(g=>{
     h+=`<div class="label">${esc(g.cat)}</div><div class="list">`;
     g.items.forEach(c=>{const e=evalC(c,ws);
@@ -320,11 +381,29 @@ function vWeek(){
         <div class="bar"><i style="width:${e.pct*100}%"></i></div>
         <div class="days">${weekDates(ws).map((d,i)=>{const p=e.per[i];const fut=d>t;
           return `<button class="day ${p?(p.ok?"ok":"miss"):""} ${d===t?"today":""} ${fut?"future":""}" data-act="goday" data-d="${d}" ${fut?"disabled":""}>${"SMTWTFS"[i]}<b class="num">${p?esc(p.t):""}</b></button>`}).join("")}</div></div>`});
+    if(g.cat==="Discipline")h+=jackWeekRow(ws);
     h+=`</div>`;
   });
+  h+=weekDailyCard(ws);
   return h;
 }
 
+function dayStrip(ws,fn){const t=todayHI();return `<div class="days">${weekDates(ws).map((d,i)=>{const r=fn(dy(d));const fut=d>t;
+    return `<button class="day ${r&&r.cls||""} ${d===t?"today":""} ${fut?"future":""}" data-act="goday" data-d="${d}" ${fut?"disabled":""}>${"SMTWTFS"[i]}<b class="num">${r?esc(r.t):""}</b></button>`}).join("")}</div>`}
+function jackWeekRow(ws){return `<div class="wkrow"><div class="wkhead"><div class="name">Jacking</div><div class="stat num">${weekDaily(ws).jack} this week</div></div>${dayStrip(ws,o=>o.jack?{t:o.jack}:null)}</div>`}
+function weekDailyCard(ws){
+  const t=todayHI(),wd=weekDaily(ws),ds=weekDates(ws),cs=weekCommits(ws);
+  const strip=fn=>`<div class="days">${ds.map((d,i)=>{const r=fn(dy(d));const fut=d>t;
+    return `<button class="day ${r&&r.cls||""} ${d===t?"today":""} ${fut?"future":""}" data-act="goday" data-d="${d}" ${fut?"disabled":""}>${"SMTWTFS"[i]}<b class="num">${r?esc(r.t):""}</b></button>`}).join("")}</div>`;
+  const g=gpa(wd.sex);
+  return `<div class="label">Daily</div><div class="list">
+    ${cs.some(c=>c.cat==="Discipline")?"":jackWeekRow(ws)}
+    <div class="wkrow"><div class="wkhead"><div class="name">Fucking</div><div class="stat num">${wd.sex.length} this week${g!=null?" · avg "+gpaLetter(g):""}</div></div>
+      ${strip(o=>o.sex&&o.sex.length?{t:o.sex.map(x=>x||"·").join(""),cls:"ok"}:null)}</div>
+    <div class="wkrow"><div class="wkhead"><div class="name">Marital interactions</div><div class="stat num">+${wd.mp} · −${wd.mm} · net ${wd.mp-wd.mm>0?"+":""}${wd.mp-wd.mm}</div></div>
+      ${strip(o=>{const m=o.mar||[];if(!m.length)return null;const n=m.filter(x=>x==="+").length*2-m.length;return{t:(n>0?"+":"")+n,cls:n>=0?"ok":"miss"}})}</div>
+  </div>`;
+}
 function vWeight(){
   const t=todayHI(),g=st.goal,s=weightStats(t);
   let h=`<h1>Weight</h1><div class="sub">Goal ${g.target} lb by ${esc(fmt(g.date,{month:"long",day:"numeric",year:"numeric"}))}</div>`;
@@ -377,8 +456,7 @@ function vReview(){
   let h=weekNav();
   h+=`<div class="label">Successes</div><textarea data-refl="wins" placeholder="What went well this week?">${esc(r.wins)}</textarea>
     <div class="label">Obstacles</div><textarea data-refl="obstacles" placeholder="What got in the way?">${esc(r.obstacles)}</textarea>
-    <div class="label">Reflections</div><textarea data-refl="notes" placeholder="What did you learn? What changes next week?">${esc(r.notes)}</textarea>
-    <div class="label" style="display:flex;justify-content:space-between;align-items:center"><span>Report for your coach</span></div>
+    <div class="label">Report for your coach</div><div class="sub" style="margin:-2px 2px 8px">Includes each day's reflection from the Today tab.</div>
     <div class="report" id="report">${esc(report(ws))}</div>
     <button class="btn block" style="margin-top:10px" data-act="copy">Copy report</button>`;
   return h;
@@ -390,14 +468,15 @@ function report(ws){
   L.push("WEEKLY LEADERSHIP REVIEW");
   L.push(`Week: ${fmt(ws,{weekday:"short",month:"short",day:"numeric"})} – ${fmt(we,{weekday:"short",month:"short",day:"numeric",year:"numeric"})} (Hawaii time)`+(inProg?` — in progress, through ${fmt(thru,{weekday:"short",month:"short",day:"numeric"})}`:""));
   L.push("");
-  L.push(`COMMITMENTS — ${sc.met} of ${sc.n} met, ${Math.round(sc.pct*100)}% overall completion`);
+  L.push(`FOCUSES — ${sc.met} of ${sc.n} met, ${Math.round(sc.pct*100)}% overall completion`);
   const missed=[];
   groupByCat(cs).forEach(gr=>{L.push(`${gr.cat}:`);gr.items.forEach(c=>{const e=evalC(c,ws);
     L.push(`  ${e.met?"[x]":"[ ]"} ${c.name} — ${statusText(c,e)}`);if(!e.met)missed.push(`- ${c.name}: ${statusText(c,e)}`)})});
-  if(!cs.length)L.push("(no commitments tracked)");
-  L.push("");L.push(inProg?"NOT YET MET":"MISSED COMMITMENTS");L.push(missed.length?missed.join("\n"):"- None");
+  if(!cs.length)L.push("(no focuses tracked)");
+  L.push("");L.push(inProg?"NOT YET MET":"MISSED FOCUSES");L.push(missed.length?missed.join("\n"):"- None");
   L.push("");L.push("WEIGHT");
   const wk=weekDates(ws).filter(d=>st.weights[d]!=null&&d<=t).map(d=>st.weights[d]);
+  const cals=weekDates(ws).filter(d=>d<=t&&dy(d).cal!=null).map(d=>dy(d).cal);
   const a=avg7(thru),ap=avg7(addDays(ws,-1)),s=weightStats(thru);
   L.push(`Goal: ${g.start} → ${g.target} lb by ${fmt(g.date,{month:"short",day:"numeric",year:"numeric"})}`);
   if(wk.length)L.push(`Weigh-ins this week: ${wk.length} (low ${f1(Math.min(...wk))}, high ${f1(Math.max(...wk))} lb)`);else L.push("Weigh-ins this week: none");
@@ -407,7 +486,35 @@ function report(ws){
     if(s.trend!=null)L.push(`4-week trend: ${sgn1(s.trend)} lb/week`);
     if(s.pace!=null)L.push(Math.abs(s.pace)<0.25?"Versus plan: on pace":`Versus plan: ${f1(Math.abs(s.pace))} lb ${s.pace<0?"ahead":"behind"}`)}
   const block=(title,txt)=>{L.push("");L.push(title);L.push((txt||"").trim()||"- (none written)")};
-  block("SUCCESSES",r.wins);block("OBSTACLES",r.obstacles);block("REFLECTIONS",r.notes);
+  const wd=weekDaily(ws),sg=gpa(wd.sex);
+  L.push("");L.push("NUTRITION");
+  L.push(cals.length?`Calories logged ${cals.length} of ${weekDates(ws).filter(d=>d<=t).length} days · average ${Math.round(cals.reduce((a,b)=>a+b,0)/cals.length).toLocaleString("en-US")}/day (low ${Math.min(...cals).toLocaleString("en-US")}, high ${Math.max(...cals).toLocaleString("en-US")})`:"Calories: none logged");
+  L.push("");L.push("DAILY TRACKERS");
+  const perDay=fn=>weekDates(ws).filter(d=>d<=t).map(d=>fn(dy(d),d)).filter(Boolean).join(", ");
+  L.push(`Jacking: ${wd.jack} this week`+(wd.jack?` (${perDay((o,d)=>o.jack?fmt(d,{weekday:"short"})+" "+o.jack:"")})`:""));
+  L.push(`Fucking: ${wd.sex.length} this week`+(wd.sex.length?` — grades ${wd.sex.map(x=>x||"ungraded").join(", ")}${sg!=null?`; average ${gpaLetter(sg)} (${sg.toFixed(1)}/4)`:""}`:""));
+  L.push(`Marital interactions: +${wd.mp} / −${wd.mm} (net ${wd.mp-wd.mm>0?"+":""}${wd.mp-wd.mm})`+((wd.mp+wd.mm)?` — ${perDay((o,d)=>{const m=o.mar||[];if(!m.length)return"";const p=m.filter(x=>x==="+").length;return `${fmt(d,{weekday:"short"})} +${p}/−${m.length-p}`})}`:""));
+  block("SUCCESSES",r.wins);block("OBSTACLES",r.obstacles);
+  /* every entry, day by day */
+  L.push("");L.push("DAY BY DAY");
+  weekDates(ws).filter(d=>d<=t).forEach(d=>{
+    const o=dy(d),parts=[];
+    if(st.weights[d]!=null)parts.push(`Weight ${f1(st.weights[d])} lb`);
+    if(o.cal!=null)parts.push(`Calories ${o.cal.toLocaleString("en-US")}`);
+    cs.forEach(c=>{const v=lg(d,c.id);if(v==null||v===false)return;
+      if(c.type==="check")parts.push(`${c.name} ✓`);
+      else if(c.type==="count")parts.push(`${c.name} ${v}`);
+      else if(c.type==="sessions")parts.push(`${c.name} ${v.map(m=>m+" min").join(" + ")}`);
+      else if(c.type==="daily"){if(c.source!=="calories"||o.cal==null)parts.push(`${c.name} ✓`)}
+      else if(c.type==="number")parts.push(`${c.name} ${v}${c.unit?" "+c.unit:""}${passNum(c,v)?"":" (over limit)"}`);
+      else if(c.type==="duration")parts.push(`${c.name} ${v} min`)});
+    if(o.jack)parts.push(`Jacking ${o.jack}`);
+    if(o.sex&&o.sex.length)parts.push(`Fucking ${o.sex.length} (${o.sex.map(x=>x||"ungraded").join(", ")})`);
+    if(o.mar&&o.mar.length){const p=o.mar.filter(x=>x==="+").length;parts.push(`Marital +${p}/−${o.mar.length-p}`)}
+    L.push(`${fmt(d,{weekday:"short",month:"short",day:"numeric"})}: ${parts.length?parts.join(" · "):"nothing logged"}`);
+    if((o.note||"").trim())L.push(`  Reflection: ${o.note.trim()}`);
+  });
+  if(r.notes&&r.notes.trim()){L.push("");L.push(`WEEK NOTE\n${r.notes.trim()}`)}
   return L.join("\n");
 }
 
@@ -417,7 +524,7 @@ function vSetup(){
     h+=`<div class="label">${esc(g.cat)}</div><div class="list">${g.items.map(c=>`<div class="row" style="min-height:56px"><div class="main"><div class="name">${esc(c.name)}</div><div class="stat">${esc(describe(c))}</div></div>
       <button class="chip ghost" data-act="cedit" data-id="${esc(c.id)}">Edit</button></div>`).join("")}</div>`;
   });
-  h+=`<button class="btn ghost block" style="margin-top:12px" data-act="cnew">+ Add commitment</button>`;
+  h+=`<button class="btn ghost block" style="margin-top:12px" data-act="cnew">+ Add focus</button>`;
   h+=`<div class="label">Optional areas</div><div class="list">${OPTIONAL.map((o,i)=>{const on=st.commits.some(c=>c.cat===o.cat);
     return `<div class="row" style="min-height:52px"><div class="main"><div class="name">${esc(o.title)}</div><div class="stat">${esc(o.items.map(x=>x.name).join(" · "))}</div></div>
       ${on?`<span class="sub" style="color:var(--good)">Tracking</span>`:`<button class="chip" data-act="optadd" data-i="${i}">Add</button>`}</div>`}).join("")}</div>`;
@@ -438,7 +545,7 @@ function describe(c){
     case"check":return "Once a week";
     case"count":return `${c.target} ${c.unit||"times"} a week`;
     case"sessions":return `${c.target} sessions a week, at least ${c.min} min each`;
-    case"daily":return `${c.target} days a week${c.source==="weight"?" · counts weigh-ins":""}`;
+    case"daily":return `${c.target} days a week${c.source==="weight"?" · counts weigh-ins":c.source==="calories"?" · counts days with calories":""}`;
     case"number":return `${c.max!=null?"At most "+c.max:"At least "+c.min} ${c.unit||""} a day · ${c.target} days a week`;
     case"duration":return `${c.target} minutes a week`;
   }
@@ -454,13 +561,19 @@ function numberSheet(title,val,unit,cb,allowClear){
     <div class="actions">${allowClear?`<button class="btn danger" data-sact="clear">Remove</button><span class="sp"></span>`:""}<button class="btn ghost" data-sact="close">Cancel</button><button class="btn" data-sact="numok">Save</button></div>`);
   setTimeout(()=>{const i=$("sNum");i.focus();i.select&&i.select()},60);
 }
+function gradeSheet(d,i){
+  S.sheet={kind:"grade",d,i};const cur=(dy(d).sex||[])[i]||"";
+  openSheet(`<h3>Grade #${i+1}</h3><div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:16px">
+    ${GRADES.map(g=>`<button class="toggle ${cur===g?"on":""}" style="width:auto;height:56px;font-size:22px;font-weight:600;color:var(--ink)" data-sact="gset" data-g="${g}">${g}</button>`).join("")}</div>
+    <div class="actions"><button class="btn danger" data-sact="gdel">Remove</button><span class="sp"></span><button class="btn ghost" data-sact="close">${cur?"Done":"No grade"}</button></div>`);
+}
 function commitSheet(c,isNew){
   S.sheet={kind:"commit",c:clone(c),isNew};drawCommitSheet();
 }
 function drawCommitSheet(){
   const c=S.sheet.c,cats=[...new Set(st.commits.map(x=>x.cat))];
   const lim=c.max!=null?"max":"min";
-  let f=`<h3>${S.sheet.isNew?"New commitment":"Edit commitment"}</h3>
+  let f=`<h3>${S.sheet.isNew?"New focus":"Edit focus"}</h3>
     <div class="field"><label>Name</label><input id="cName" value="${esc(c.name)}" placeholder="e.g. Strength training"></div>
     <div class="two"><div class="field"><label>Area</label><input id="cCat" list="catList" value="${esc(c.cat)}"><datalist id="catList">${cats.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></div>
     <div class="field"><label>Type</label><select id="cType" ${c.source?"disabled":""}>${Object.keys(TYPES).map(k=>`<option value="${k}" ${c.type===k?"selected":""}>${TYPES[k]}</option>`).join("")}</select></div></div>`;
@@ -490,13 +603,14 @@ function readCommitSheet(){
 /* ---------- events ---------- */
 document.addEventListener("click",ev=>{
   const tab=ev.target.closest("[data-tab]");
-  if(tab){S.tab=tab.dataset.tab;if(S.tab==="today")S.day=S.day>todayHI()?todayHI():S.day;render();scrollTo(0,0);return}
+  if(tab){const n=document.querySelector("[data-note]");if(n&&noteT){clearTimeout(noteT);noteT=null;setDy(n.dataset.note,"note",n.value.trim()?n.value:null)}
+    S.tab=tab.dataset.tab;if(S.tab==="today")S.day=S.day>todayHI()?todayHI():S.day;render();scrollTo(0,0);return}
   const b=ev.target.closest("[data-act]");if(!b)return;
   const a=b.dataset.act,id=b.dataset.id,d=S.day;const c=id?weekCommits(weekStart(d)).find(x=>x.id===id):null;
   switch(a){
     case"setup":S.tab=S.tab==="setup"?"today":"setup";render();scrollTo(0,0);return;
-    case"dprev":S.day=addDays(S.day,-1);break;
-    case"dnext":if(S.day<todayHI())S.day=addDays(S.day,1);break;
+    case"dprev":flushNote();S.day=addDays(S.day,-1);break;
+    case"dnext":flushNote();if(S.day<todayHI())S.day=addDays(S.day,1);break;
     case"wprev":S.wk=addDays(S.wk,-7);break;
     case"wnext":if(S.wk<curWS())S.wk=addDays(S.wk,7);break;
     case"goday":S.day=b.dataset.d;S.tab="today";scrollTo(0,0);break;
@@ -513,6 +627,13 @@ document.addEventListener("click",ev=>{
       st.weights[d]=r1(v);ensureWeek(weekStart(d));save();toast(`✓ ${f1(v)} lb saved`);break}
     case"wedit":{const wd=b.dataset.d;numberSheet(`Weight on ${fmtShort(wd)}`,st.weights[wd],"lb",v=>{if(v>50&&v<700){st.weights[wd]=r1(v);save()}},true);S.sheet.clear=()=>{delete st.weights[wd];save()};return}
     case"range":S.range=b.dataset.k;break;
+    case"jplus":setDy(d,"jack",(dy(d).jack||0)+1);toast("✓ Logged");break;
+    case"jminus":setDy(d,"jack",Math.max(0,(dy(d).jack||0)-1));break;
+    case"splus":{const l=(dy(d).sex||[]).concat([""]);setDy(d,"sex",l);render();gradeSheet(d,l.length-1);return}
+    case"sgrade":gradeSheet(d,+b.dataset.i);return;
+    case"mplus":setDy(d,"mar",(dy(d).mar||[]).concat(["+"]));toast("✓ Positive logged");break;
+    case"mminus":setDy(d,"mar",(dy(d).mar||[]).concat(["-"]));toast("Negative logged");break;
+    case"mundo":setDy(d,"mar",(dy(d).mar||[]).slice(0,-1));break;
     case"copy":copyReport();return;
     case"cedit":commitSheet(st.commits.find(x=>x.id===id),false);return;
     case"cnew":commitSheet({id:uid(),name:"",cat:"",type:"count",target:1,unit:""},true);return;
@@ -526,15 +647,18 @@ document.addEventListener("click",ev=>{
 });
 document.addEventListener("change",ev=>{
   const el=ev.target;
+  if(el.dataset.cal){const v=el.value.trim();setDy(el.dataset.cal,"cal",v===""?null:Math.max(0,Math.round(+v)));if(v!=="")toast("✓ Calories saved");render();return}
   if(el.dataset.num){const v=el.value.trim();setLg(S.day,el.dataset.num,v===""?null:+v);if(v!=="")toast("✓ Saved");render();return}
   if(el.dataset.goal){const k=el.dataset.goal;const v=k==="date"||k==="startDate"?el.value:parseFloat(el.value);
     if((typeof v==="number"&&v>0)||(typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v))){st.goal[k]=v;save();toast("✓ Goal updated")}return}
   if(el.id==="cType"){readCommitSheet();drawCommitSheet();return}
   if(el.id==="restoreFile")restore(el);
 });
-let reflT=null;
+let reflT=null,noteT=null;
 document.addEventListener("input",ev=>{
-  const el=ev.target;if(!el.dataset.refl)return;
+  const el=ev.target;
+  if(el.dataset.note){const d=el.dataset.note,v=el.value;clearTimeout(noteT);noteT=setTimeout(()=>setDy(d,"note",v.trim()?v:null),350);return}
+  if(!el.dataset.refl)return;
   const w=ensureWeek(S.wk);w.refl[el.dataset.refl]=el.value;
   clearTimeout(reflT);reflT=setTimeout(()=>{save();const r=$("report");if(r)r.textContent=report(S.wk)},350);
 });
@@ -542,12 +666,14 @@ document.addEventListener("keydown",ev=>{
   if(ev.key!=="Enter")return;
   if(ev.target.id==="wIn"){ev.preventDefault();document.querySelector('[data-act="wsave"]').click()}
   if(ev.target.id==="sNum"){ev.preventDefault();document.querySelector('[data-sact="numok"]').click()}
-  if(ev.target.dataset&&ev.target.dataset.num)ev.target.blur();
+  if(ev.target.dataset&&(ev.target.dataset.num||ev.target.dataset.cal))ev.target.blur();
 });
 $("sheetBg").addEventListener("click",ev=>{
   if(ev.target===$("sheetBg"))return closeSheet();
   const b=ev.target.closest("[data-sact]");if(!b)return;const a=b.dataset.sact,sh=S.sheet;
   if(a==="close")return closeSheet();
+  if(a==="gset"||a==="gdel"){const l=(dy(sh.d).sex||[]).slice();if(a==="gset")l[sh.i]=b.dataset.g;else l.splice(sh.i,1);
+    setDy(sh.d,"sex",l);closeSheet();toast(a==="gset"?`✓ Graded ${b.dataset.g}`:"Removed");render();return}
   if(a==="numok"){const v=parseFloat($("sNum").value);closeSheet();if(!isNaN(v))sh.cb(v);render();return}
   if(a==="clear"){closeSheet();sh.clear&&sh.clear();render();return}
   if(a==="csave"){const c=readCommitSheet();if(!c.name){$("cName").focus();return}
@@ -558,6 +684,7 @@ $("sheetBg").addEventListener("click",ev=>{
     save();closeSheet();toast("Stopped tracking — history kept");render();return}
 });
 
+function flushNote(){const n=document.querySelector("[data-note]");if(n&&noteT){clearTimeout(noteT);noteT=null;setDy(n.dataset.note,"note",n.value.trim()?n.value:null)}}
 function copyReport(){
   const txt=report(S.wk);
   const done=()=>toast("✓ Report copied");
