@@ -60,6 +60,7 @@ h1{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:0}
 input,textarea,select{font:inherit;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:11px 12px;width:100%;font-size:16px}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent)}
 textarea{resize:vertical;min-height:84px;line-height:1.45}
+textarea[data-refl]{min-height:200px;font-size:16.5px;padding:14px}
 .numin{width:84px;text-align:right;flex:none}
 .unit{font-size:13px;color:var(--muted);flex:none;width:26px}
 .btn{border:0;background:var(--accent);color:#16130d;font-weight:600;border-radius:11px;padding:12px 18px;font-size:15px;min-height:46px}
@@ -128,7 +129,7 @@ svg text{fill:var(--dim);font-size:10px}
 <script>
 (function(){
 "use strict";
-const VERSION="12.12.2026.3";
+const VERSION="12.12.2026.4";
 const DEMO=false; /* true only in the preview build: separate storage + sample data */ /* MM.DD.YYYY.N */
 const KEY=DEMO?"leadership.demo":"leadership.v1";
 const TZ="Pacific/Honolulu";   /* weeks run Sunday–Saturday on Hawaii time */
@@ -387,6 +388,7 @@ function weightStats(asOf){
 function render(){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.tab===S.tab));
   const v={today:vToday,week:vWeek,weight:vWeight,review:vReview,setup:vSetup}[S.tab]();
+  requestAnimationFrame(()=>document.querySelectorAll("textarea[data-refl]").forEach(grow));
   $("app").innerHTML=(DEMO?`<div style="background:rgba(198,164,103,.12);border:1px solid rgba(198,164,103,.35);color:var(--accent);border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:6px">Demo with sample data — not your real log</div>`:"")+`<div class="top"><div class="brand">Leadership</div><button class="iconbtn" data-act="setup" aria-label="Setup">${S.tab==="setup"?"✕":"⚙"}</button></div>`+v+
     (S.saveOK?"":`<p class="note warn" style="margin-top:18px">⚠ This browser isn't letting the app save. Entries will be lost when you close it.</p>`);
 }
@@ -755,6 +757,7 @@ document.addEventListener("input",ev=>{
   const el=ev.target;
   if(el.dataset.note){const d=el.dataset.note,v=el.value;clearTimeout(noteT);noteT=setTimeout(()=>setDy(d,"note",v.trim()?v:null),350);return}
   if(!el.dataset.refl)return;
+  grow(el);
   const w=ensureWeek(S.wk);w.refl[el.dataset.refl]=el.value;markDay(S.wk);
   clearTimeout(reflT);reflT=setTimeout(()=>{save();const r=$("report");if(r)r.textContent=report(S.wk)},350);
 });
@@ -780,6 +783,7 @@ $("sheetBg").addEventListener("click",ev=>{
     markWeek(curWS());save();closeSheet();toast("Stopped tracking — history kept");render();return}
 });
 
+function grow(el){el.style.height="auto";el.style.height=Math.max(200,el.scrollHeight+2)+"px"}
 function flushNote(){const n=document.querySelector("[data-note]");if(n&&noteT){clearTimeout(noteT);noteT=null;setDy(n.dataset.note,"note",n.value.trim()?n.value:null)}}
 function copyReport(){
   const txt=report(S.wk);
